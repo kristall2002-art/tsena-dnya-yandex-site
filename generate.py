@@ -708,6 +708,38 @@ Sitemap: {BASE_URL}/sitemap.xml
 
 
 # ─── Main ──────────────────────────────────────────────────────────
+# ─── Главная в самом HTML ──────────────────────────────────────────
+# Поисковики читают HTML без скриптов: кладём в index.html ту же ленту
+# «Все товары» (60 свежих) и ссылки на разделы. Скрипт страницы после
+# загрузки заменяет их живыми данными из data/*.json.
+INDEX_APP_RE = re.compile(r'(<main class="main" id="app">).*?(</main>)', re.S)
+INDEX_CATS_RE = re.compile(r'(<div id="catBar" style="display:contents">).*?(</div>)', re.S)
+
+
+def update_index(categories: list, cats_data: dict, cat_products: dict) -> None:
+    index = SITE_DIR / "index.html"
+    page = index.read_text(encoding="utf-8")
+    feed = [(p, c["name"], c["emoji"]) for c in categories for p in cats_data.get(c["name"], [])]
+    feed.sort(key=lambda t: t[0].get("postedAt") or "", reverse=True)
+    cards = "\n".join(build_card_html(p, n, e, base_path="") for p, n, e in feed[:60])
+    total = sum(c.get("count", 0) for c in categories)
+    links = [f'<a class="cat-btn active" href="./">Все<span class="count">{total}</span></a>']
+    for c in categories:
+        if c["name"] in cat_products:
+            links.append(
+                f'<a class="cat-btn" href="categories/{transliterate(c["name"])}/">'
+                f'{c["emoji"]} {esc(c["name"])}<span class="count">{len(cat_products[c["name"]])}</span></a>'
+            )
+    app = ('<h2 class="section-title"><span class="emoji">🔥</span>Все товары</h2>'
+           f'<div class="grid cols-2">\n{cards}\n</div>')
+    page, n1 = INDEX_APP_RE.subn(lambda m: f"{m.group(1)}\n{app}\n{m.group(2)}", page, count=1)
+    page, n2 = INDEX_CATS_RE.subn(lambda m: m.group(1) + "".join(links) + m.group(2), page, count=1)
+    if n1 and n2:
+        index.write_text(page, encoding="utf-8")
+    else:
+        print("WARNING: index.html markers not found, main page left as is")
+
+
 def main():
     # Validate input files
     if not PRODUCTS_JSON.exists():
@@ -811,6 +843,9 @@ def main():
         html = generate_product_page(p, cat_name, cat_emoji, categories)
         (prod_dir / "index.html").write_text(html, encoding="utf-8")
         n_products += 1
+
+    # Main page: products and section links right in the HTML
+    update_index(categories, cats_data, cat_products)
 
     # Generate sitemap.xml
     sitemap = generate_sitemap(categories, all_products, updated_at)
